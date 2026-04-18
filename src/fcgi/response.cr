@@ -3,16 +3,16 @@ module Fcgi
     property records = [] of Records::Record
     property request_id = 0_u32
 
-    def self.from_response(io : IO, status_code : UInt32, request_id : UInt32)
+    def self.from_response(io : IO, status_code : Int | HTTP::Status, request_id : UInt32)
       my_response = new(request_id)
       io.rewind if io.pos > 0
-      puts "skip:#{io.gets}" # skip first line
-      text = "Status: #{status_code}\n"
-      text = text + io.gets_to_end
-      if text.nil?
-        text = ""
-      end
-      my_response.build(text, status_code)
+      io.gets # skip first line (if it's an HTTP response line)
+      
+      code = status_code.is_a?(HTTP::Status) ? status_code.value : status_code
+      text = "Status: #{code}\n"
+      text += io.gets_to_end || ""
+      
+      my_response.build(text, code.to_u32)
       my_response
     end
 
@@ -20,8 +20,7 @@ module Fcgi
       @request_id = request_id
     end
 
-    def build(text : String, status_code = HTTP_STATUS_OK)
-      puts "build status_code:#{status_code}"
+    def build(text : String, status_code = 200_u32)
       @records << text_record(text)
       @records << text_record("")
       @records << end_request_record(status_code)
@@ -29,13 +28,11 @@ module Fcgi
 
     def send(client : IO)
       records.each do |record|
-        puts "#{record.to_s}"
         record.to_io(client)
       end
     end
 
     private def text_record(text : String)
-      puts "TEXT:\n#{text}"
       Records::Stdout.new(FCGI_VERSION, FCGI_STDOUT, @request_id, text.bytes)
     end
 
@@ -46,11 +43,7 @@ module Fcgi
       io.write_bytes(0_u8, IO::ByteFormat::BigEndian)
       io.write_bytes(0_u8, IO::ByteFormat::BigEndian)
       io.write_bytes(0_u8, IO::ByteFormat::BigEndian)
-      content_data = [] of UInt8
-      io.rewind
-      io.each_byte do |b|
-        content_data << b
-      end
+      content_data = io.to_slice.to_a
       Records::EndRequest.new(FCGI_VERSION, FCGI_END_REQUEST, request_id, content_data)
     end
   end

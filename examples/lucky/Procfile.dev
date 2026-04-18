@@ -1,2 +1,3 @@
-web: lucky watch
-assets: bin/compile_assets watch
+system_check: crystal script/system_check.cr
+web: lucky watch --reload-browser
+assets: yarn watch

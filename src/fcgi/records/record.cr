@@ -1,6 +1,9 @@
+require "log"
+
 module Fcgi
   module Records
     class Record
+      Log = ::Log.for("fcgi.records")
       property version = 0_u32, record_type = 0_u32, request_id = 0_u32, content_length = 0_u32, padding_length = 0_u32
       property content_data = [] of UInt8, padding_data = [] of UInt8
 
@@ -15,7 +18,7 @@ module Fcgi
         when Fcgi::FCGI_STDIN
           Stdin.new(version, type, io)
         when Fcgi::FCGI_DATA
-          Stdin.new(version, type, io)
+          Data.new(version, type, io)
         when Fcgi::FCGI_STDOUT
           Stdout.new(version, type, io)
         when Fcgi::FCGI_STDERR
@@ -31,7 +34,7 @@ module Fcgi
 
       protected def self.version(io)
         version = int(io, UInt8)
-        puts "BAD VERSION!!!" if version > Fcgi::FCGI_VERSION
+        Log.warn { "BAD VERSION!!! #{version}" } if version > Fcgi::FCGI_VERSION
         version
       end
 
@@ -39,17 +42,16 @@ module Fcgi
         @version = version
         @record_type = type
         parse(io)
-        puts to_s
       end
 
       def initialize(version, type, request_id, content_data)
         @version = version
         @record_type = type
         @request_id = request_id
-        @content_length = 0
         @content_data = content_data
+        @content_length = @content_data.size.to_u32
         @padding_length = 0
-        @padding_data = "".bytes
+        @padding_data = [] of UInt8
       end
 
       def to_io(io : IO, format : IO::ByteFormat = IO::ByteFormat::BigEndian)
@@ -58,9 +60,9 @@ module Fcgi
         io.write_bytes(@request_id.to_u16, format)
         io.write_bytes(@content_length.to_u16, format)
         io.write_bytes(@padding_length.to_u8, format)
-        io.write_bytes(0_u8, format)
-        @content_data.each { |b| io.write_byte(b) }
-        @padding_data.each { |b| io.write_byte(b) }
+        io.write_byte(0_u8) # reserved
+        io.write(Slice.new(@content_data.to_unsafe, @content_data.size))
+        io.write(Slice.new(@padding_data.to_unsafe, @padding_data.size))
       end
 
       def to_s
@@ -78,34 +80,25 @@ module Fcgi
         @content_length = int(io, UInt16)
         @padding_length = int(io, UInt8)
         io.skip(1) # 1 reserved byte
-        @content_data = data(io, @content_length)
-        @content_length = @content_data.size.to_u32 if @content_length > @content_data.size # why does this happen
-        @padding_data = data(io, @padding_length)
+        @content_data = read_data(io, @content_length)
+        @padding_data = read_data(io, @padding_length)
       end
 
       protected def int(io : IO, type)
         Record.int(io, type)
       end
 
-      protected def data(io : IO, length)
-        text(io, length).bytes
-      end
-
-      protected def text(io : IO, length)
-        ret = (io.read_string(length) || "")
-        return ret
+      protected def read_data(io : IO, length)
+        buf = Bytes.new(length)
+        io.read_fully(buf)
+        buf.to_a
       rescue e : IO::EOFError
-        puts "Read past end of data! #{length} (#{e.message})"
-        return ""
+        Log.error { "Read past end of data! #{length} (#{e.message})" }
+        [] of UInt8
       end
 
       protected def io_from_bytes(bytes)
-        io = IO::Memory.new(bytes.size)
-        bytes.each do |byte|
-          io.write_byte(byte)
-        end
-        io.rewind
-        io
+        IO::Memory.new(Slice.new(bytes.to_unsafe, bytes.size))
       end
 
       private def print_type

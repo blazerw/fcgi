@@ -8,7 +8,7 @@ module Fcgi
       def initialize(version, type, request_id, content_data)
         super
         @content_data = content_data
-        @content_length = @content_data.size
+        @content_length = @content_data.size.to_u32
       end
 
       def to_s
