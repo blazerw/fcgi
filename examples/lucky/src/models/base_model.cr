@@ -1,2 +1,3 @@
-abstract class BaseModel < LuckyRecord::Model
+module BaseModel
+  # Put shared model logic here
 end

@@ -1,5 +1,4 @@
-require "http/request"
-require "./http_status"
+require "http"
 require "./fcgi/version"
 require "./fcgi/constants"
 require "./fcgi/records/record"

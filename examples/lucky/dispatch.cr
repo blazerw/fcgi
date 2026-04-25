@@ -1,6 +1,14 @@
 require "http/request"
 require "fcgi"
 
+# Disable Regex JIT because it causes NOMEMORY error on some shared hosting environments
+# This needs to be done before any Regex is compiled (e.g. by Lucky or HTTP::Cookie)
+module Regex::PCRE2
+  private def jit_compile : Bool
+    false
+  end
+end
+
 fastcgi_log = File.open("fastcgi.cr.log", "a")
 STDOUT.reopen fastcgi_log
 STDERR.reopen fastcgi_log
@@ -8,52 +16,50 @@ STDOUT.sync = true
 
 STDOUT.puts "Before Startup:"
 STDOUT.puts "ENV  : #{ENV.inspect}"
-STDOUT.puts "RAILS_ENV : #{ENV["RAILS_ENV"]}"
+STDOUT.puts "RAILS_ENV : #{ENV["RAILS_ENV"]?}"
 STDOUT.puts "RACK_ENV  : #{ENV.fetch("RACK_ENV", "missing")}"
-STDOUT.puts "LUCKY_ENV: #{ENV.fetch("LUCKY_ENV", "missing")}"
+STDOUT.puts "KEMAL_ENV: #{ENV.fetch("KEMAL_ENV", "missing")}"
 STDOUT.puts "HOME: #{ENV.fetch("HOME", "missing")}"
 
 ENV["DISPATCH_FCGI"] = "true"
+ENV["SECRET_KEY_BASE"] = "pn+jUcIv8PTw/ZZzYpJ5txPbQP+iAvwF41iYeNsMVvI="
+ENV["PORT"] = "8080"
+ENV["SEND_GRID_KEY"] = "unused"
+ENV["APP_DOMAIN"] = "https://lucky.1702.org"
 
 # Basic environment
-ENVIRONMENT="development"
-ENV["RAILS_ENV"] ||= ENVIRONMENT
-ENV["RACK_ENV"] ||= ENV["RAILS_ENV"]
-ENV["LUCKY_ENV"] ||= ENV["RAILS_ENV"]
+ENVIRONMENT="production"
+ENV["LUCKY_ENV"] ||= ENVIRONMENT
+ENV["RAILS_ENV"] ||= ENV["LUCKY_ENV"]
+ENV["RACK_ENV"] ||= ENV["LUCKY_ENV"]
+ENV["KEMAL_ENV"] ||= ENV["LUCKY_ENV"]
 ENV["HOME"] ||= `echo ~`.strip
 ENV["HOSTNAME"] ||= "lucky.1702.org"
-ENV["APP_DOMAIN"] ||= ENV["HOSTNAME"]
-ENV["DATABASE_URL"] = "override_me"
-ENV["PORT"] = "443"
-ENV["SECRET_KEY_BASE"] = "YqfiiGYODEyeNwFldYuSxH7fmbN6I1EhIED8uTfw5uM=" # lucky gen.secret_key
 
-# After env setup, or fgs will set it to "development".
-require "./src/lucky_world.cr"
+# After env setup, or app may set it to development
+require "./src/lucky2"
 
-LuckyWorld.read_environment("../.lucky_env")
+class AppServer
+  @handler : HTTP::Handler?
+
+  def call(context)
+    handler = @handler ||= HTTP::Server.build_middleware(middleware)
+    handler.call(context)
+  end
+end
 
 class MyTCPServer < TCPServer
   def initialize(@fd : Int32, @family : Family, @type : Type, @protocol : Protocol, blocking = false)
     @closed = false
-    init_close_on_exec(@fd)
 
     self.sync = true
     unless blocking
-      self.blocking = false
+      Socket.set_blocking(@fd, false)
     end
   end
 end
 
-app = LuckyWorld.new
-
-logger = app.logger
-
-logger.debug "Application Startup:"
-logger.debug "ENV  : #{ENV.inspect}"
-logger.debug "RAILS_ENV : #{ENV["RAILS_ENV"]}"
-logger.debug "RACK_ENV  : #{ENV["RACK_ENV"]}"
-logger.debug "LUCKY_ENV: #{ENV["LUCKY_ENV"]}"
-logger.debug "HOME: #{ENV["HOME"]}"
+app = AppServer.new
 
 stop_me = false
 
@@ -64,40 +70,11 @@ Signal::INT.trap do
   stop_me = true
   srv.close
 end
-Signal::QUIT.trap do
-  puts "QUIT"
-  stop_me = true
-  srv.close
-end
-Signal::ABRT.trap do
-  puts "ABRT"
-  stop_me = true
-  srv.close
-end
-Signal::KILL.trap do
-  puts "KILL"
-  stop_me = true
-  srv.close
-end
-Signal::STOP.trap do
-  puts "STOP"
-  stop_me = true
-  srv.close
-end
 Signal::TERM.trap do
   puts "TERM"
   stop_me = true
   srv.close
 end
-Signal::HUP.trap {
-  puts "HUP"
-  stop_me = true
-  srv.close
-}
-Signal::USR1.trap {
-  puts "USR1"
-  stop_me = true
-}
 
 def puts_error(e)
   puts "Error: #{e.message}"
@@ -122,7 +99,6 @@ until stop_me
 
       response.version = request.version
       response.reset
-      
       context = HTTP::Server::Context.new(request.to_request, response)
       begin
         app.call(context)
@@ -139,14 +115,12 @@ until stop_me
 
       begin
         response.send(client)
-        puts "response sent"
-      rescue errno : Errno
-        puts "Got a libc err: (#{errno.errno}) #{errno.message}"
-        puts_error(errno)
+      rescue ex : Exception
+        puts "Got an err: #{ex.message}"
+        puts_error(ex)
       ensure
         puts "Closing..."
-        client.close # testing this, flag from Dreamhost says application closes
-                     # when request finished
+        client.close
         puts "Closed"
       end
     end

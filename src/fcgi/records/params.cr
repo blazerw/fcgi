@@ -19,9 +19,9 @@ module Fcgi
         while io.pos < io.size
           name_length = param_length(io)
           value_length = param_length(io)
-          name = text(io, name_length)
-          value = text(io, value_length)
-          @params[name.to_s] = value.to_s
+          name = io.read_string(name_length)
+          value = io.read_string(value_length)
+          @params[name] = value
         end
       end
 

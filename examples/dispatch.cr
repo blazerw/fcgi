@@ -8,9 +8,8 @@ STDOUT.sync = true
 
 STDOUT.puts "Before Startup:"
 STDOUT.puts "ENV  : #{ENV.inspect}"
-STDOUT.puts "RAILS_ENV : #{ENV["RAILS_ENV"]}"
+STDOUT.puts "RAILS_ENV : #{ENV["RAILS_ENV"]?}"
 STDOUT.puts "RACK_ENV  : #{ENV.fetch("RACK_ENV", "missing")}"
-STDOUT.puts "AMBER_ENV: #{ENV.fetch("AMBER_ENV", "missing")}"
 STDOUT.puts "KEMAL_ENV: #{ENV.fetch("KEMAL_ENV", "missing")}"
 STDOUT.puts "HOME: #{ENV.fetch("HOME", "missing")}"
 
@@ -20,7 +19,6 @@ ENV["DISPATCH_FCGI"] = "true"
 ENVIRONMENT="development"
 ENV["RAILS_ENV"] ||= ENVIRONMENT
 ENV["RACK_ENV"] ||= ENV["RAILS_ENV"]
-ENV["AMBER_ENV"] ||= ENV["RAILS_ENV"]
 ENV["KEMAL_ENV"] ||= ENV["RAILS_ENV"]
 ENV["HOME"] ||= `echo ~`.strip
 ENV["HOSTNAME"] ||= "www.myfakedomainthatdoesnotexist.com"
@@ -31,11 +29,10 @@ require "./my_app"
 class MyTCPServer < TCPServer
   def initialize(@fd : Int32, @family : Family, @type : Type, @protocol : Protocol, blocking = false)
     @closed = false
-    init_close_on_exec(@fd)
 
     self.sync = true
     unless blocking
-      self.blocking = false
+      Socket.set_blocking(@fd, false)
     end
   end
 end
@@ -51,40 +48,22 @@ Signal::INT.trap do
   stop_me = true
   srv.close
 end
-Signal::QUIT.trap do
-  puts "QUIT"
-  stop_me = true
-  srv.close
-end
-Signal::ABRT.trap do
-  puts "ABRT"
-  stop_me = true
-  srv.close
-end
-Signal::KILL.trap do
-  puts "KILL"
-  stop_me = true
-  srv.close
-end
-Signal::STOP.trap do
-  puts "STOP"
-  stop_me = true
-  srv.close
-end
 Signal::TERM.trap do
   puts "TERM"
   stop_me = true
   srv.close
 end
-Signal::HUP.trap {
-  puts "HUP"
-  stop_me = true
-  srv.close
-}
-Signal::USR1.trap {
-  puts "USR1"
-  stop_me = true
-}
+
+def puts_error(e)
+  puts "Error: #{e.message}"
+  puts e.inspect
+  if e.backtrace
+    puts "Backtrace\n"
+    puts e.backtrace.join("\n")
+  else
+    puts "No backtrace!"
+  end
+end
 
 until stop_me
   begin
@@ -98,7 +77,6 @@ until stop_me
 
       response.version = request.version
       response.reset
-      # response.headers["Connection"] = "keep-alive" if request.keep_alive?
       context = HTTP::Server::Context.new(request.to_request, response)
       begin
         app.call(context)
@@ -106,10 +84,6 @@ until stop_me
         puts_error(ex)
       end
 
-      # if response.upgraded?
-      #   must_close = false
-      #   return
-      # end
       response.output.close
 
       response_io.rewind
@@ -119,13 +93,12 @@ until stop_me
 
       begin
         response.send(client)
-      rescue errno : Errno
-        puts "Got a libc err: (#{errno.errno}) #{errno.message}"
-        puts_error(errno)
+      rescue ex : Exception
+        puts "Got an err: #{ex.message}"
+        puts_error(ex)
       ensure
         puts "Closing..."
-        client.close # testing this, flag from Dreamhost says application closes
-                     # when request finished
+        client.close
         puts "Closed"
       end
     end

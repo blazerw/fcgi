@@ -1,18 +1,24 @@
-database = "lucky_world_#{Lucky::Env.name}"
+database_name = "lucky_#{LuckyEnv.environment}"
 
-LuckyRecord::Repo.configure do
-  if Lucky::Env.production?
-    settings.url = ENV.fetch("DATABASE_URL")
-  else
-    settings.url = ENV["DATABASE_URL"]? || LuckyRecord::PostgresURL.build(
-      hostname: "localhost",
-      database: database
-    )
-  end
-  # In development and test, raise an error if you forget to preload associations
-  settings.lazy_load_enabled = Lucky::Env.production?
+# Avram is only used for Lucky internal components (like operations)
+# when not using it as the primary ORM.
+class UnusedDB < Avram::Database
 end
 
-LuckyMigrator::Runner.configure do
-  settings.database = database
+UnusedDB.configure do |settings|
+  settings.credentials = Avram::Credentials.void
+end
+
+Avram.configure do |settings|
+  settings.database_to_migrate = UnusedDB
+end
+
+# Crecto Configuration
+module Repo
+  extend Crecto::Repo
+
+  config do |conf|
+    conf.adapter = Crecto::Adapters::Mysql
+    conf.uri = ENV["DATABASE_URL"]? || "mysql://user:pass@localhost:3306/#{database_name}"
+  end
 end

@@ -1,0 +1,18 @@
+require "./app"
+
+Habitat.raise_if_missing_settings!
+
+if LuckyEnv.development?
+  # Avram::Migrator::Runner.new.ensure_migrated!
+  # Avram::SchemaEnforcer.ensure_correct_column_mappings!
+end
+
+app_server = AppServer.new
+
+Signal::INT.trap do
+  app_server.close
+end
+
+unless ENV["DISPATCH_FCGI"]? == "true"
+  app_server.listen
+end
