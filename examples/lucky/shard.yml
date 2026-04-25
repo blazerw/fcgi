@@ -31,6 +31,8 @@ dependencies:
   jwt:
     github: crystal-community/jwt
     version: ~> 1.6.1
+  fcgi:
+    path: ../../
 development_dependencies:
   lucky_flow:
     github: luckyframework/lucky_flow

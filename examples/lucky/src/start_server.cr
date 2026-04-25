@@ -13,4 +13,6 @@ Signal::INT.trap do
   app_server.close
 end
 
-app_server.listen
+unless ENV["DISPATCH_FCGI"]? == "true"
+  app_server.listen
+end

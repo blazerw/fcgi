@@ -1,0 +1,8 @@
+.git
+examples/lucky/node_modules
+examples/lucky/lib
+examples/lucky/bin
+examples/lucky/tmp
+examples/lucky/public/assets
+examples/lucky/fastcgi.cr.log
+dispatch.fcgi
