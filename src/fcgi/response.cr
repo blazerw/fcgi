@@ -21,7 +21,18 @@ module Fcgi
     end
 
     def build(text : String, status_code = 200_u32)
-      @records << text_record(text)
+      max_chunk_size = 65535
+      if text.bytesize <= max_chunk_size
+        @records << text_record(text)
+      else
+        offset = 0
+        while offset < text.bytesize
+          chunk_size = Math.min(max_chunk_size, text.bytesize - offset)
+          chunk = text.byte_slice(offset, chunk_size)
+          @records << text_record(chunk)
+          offset += chunk_size
+        end
+      end
       @records << text_record("")
       @records << end_request_record(status_code)
     end
